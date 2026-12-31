@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tinta roja, corrector de textos</title>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700&family=Literata:opsz,wght@7..72,400;7..72,600&display=swap" rel="stylesheet">
+<style>
+:root{--desk:#e7eaf3;--paper:#fff;--ink:#1c2340;--soft:#626a85;--line:#d5d9e8;--blue:#2f45c5;--Ortografía:#d62f4b;--Gramática:#b86e00;--Estilo:#7b4bc4}
+[data-dark]{--desk:#141828;--paper:#1d2236;--ink:#e8eaf6;--soft:#9ca3c0;--line:#323956;--blue:#8395ff;--Ortografía:#ff6b81;--Gramática:#ffb454;--Estilo:#bd95ff;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--desk);color:var(--ink);font:15px/1.5 Figtree,system-ui,sans-serif}
+.wrap{max-width:1150px;margin:auto;padding:28px 18px}
+header,.bar,.foot{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+header{justify-content:space-between;margin-bottom:18px}
+h1{font:600 30px Literata,serif;margin:0;border-bottom:3px solid var(--Ortografía)}
+button,select{font:600 13px Figtree,sans-serif;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:9px 13px;cursor:pointer}
+button.main{background:var(--blue);border-color:var(--blue);color:var(--paper)}
+button:disabled{opacity:.4;cursor:default}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+main{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:18px;margin-top:12px;align-items:start}
+.sheet{background:var(--paper);border-radius:6px;box-shadow:0 12px 35px #1c234018;padding:30px 30px 18px 52px;position:relative}
+.sheet:before{content:"";position:absolute;top:0;bottom:0;left:34px;border-left:2px solid var(--Ortografía);opacity:.35}
+.editor{position:relative}
+#marks,textarea{font:18px/1.9 Literata,Georgia,serif;white-space:pre-wrap;overflow-wrap:anywhere;padding:0;margin:0;border:0;width:100%;letter-spacing:0}
+#marks{position:absolute;inset:0;color:transparent;pointer-events:none}
+textarea{position:relative;display:block;background:transparent;color:var(--ink);resize:none;overflow:hidden;min-height:420px;outline:0}
+mark{color:transparent;background:none;border-bottom:2px solid var(--c)}
+mark.on{background:color-mix(in srgb,var(--c) 22%,transparent)}
+.foot{border-top:1px solid var(--line);padding-top:12px;margin-top:16px;color:var(--soft);font-size:13px;justify-content:space-between}
+aside{position:sticky;top:12px;max-height:92vh;overflow:auto}
+.score{font:600 48px Literata,serif}
+#status{color:var(--soft);margin:0 0 12px}
+.card{background:var(--paper);border-left:4px solid var(--c);border-radius:8px;padding:12px 14px;margin-bottom:10px;cursor:pointer}
+.card.on{box-shadow:0 0 0 2px var(--c)}
+.card b{color:var(--c)}
+.card s{color:var(--soft)}
+.card p{margin:6px 0 9px;font-size:13px}
+.card button{margin:0 6px 4px 0;padding:6px 10px}
+.filters button[aria-pressed=false]{opacity:.45;text-decoration:line-through}
+.filters{margin-bottom:12px;display:flex;gap:6px;flex-wrap:wrap}
+@media(max-width:800px){main{grid-template-columns:1fr}aside{position:static;max-height:none}.sheet{padding:20px 18px 14px 44px}.sheet:before{left:26px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>Tinta roja</h1>
+  <div class="bar">
+    <select id="lang" aria-label="Idioma">
+      <option value="es">Español</option><option value="en-GB">English (UK)</option><option value="en-US">English (US)</option>
+      <option value="fr">Français</option><option value="pt-PT">Português</option><option value="ca-ES">Català</option>
+    </select>
+    <button id="theme">Cambiar tema</button>
+  </div>
+</header>
+<div class="bar">
+  <button class="main" id="check">Revisar ahora</button>
+  <button id="all" disabled>Corregir todo</button>
+  <button id="undo" disabled>Deshacer</button>
+  <button id="copy">Copiar</button>
+  <button id="save">Descargar .txt</button>
+  <button id="sample">Probar un ejemplo</button>
+  <button id="clear">Borrar</button>
+</div>
+<main>
+  <section class="sheet">
+    <div class="editor">
+      <div id="marks" aria-hidden="true"></div>
+      <textarea id="text" spellcheck="false" aria-label="Tu texto" placeholder="Escribe o pega tu texto. Se revisa solo mientras escribes."></textarea>
+    </div>
+    <div class="foot"><span id="stats"></span><span>Ctrl + Intro para revisar</span></div>
+  </section>
+  <aside>
+    <div class="score" id="score">–</div>
+    <p id="status" role="status">Escribe algo para empezar.</p>
+    <div class="filters" id="filters"></div>
+    <div id="list"></div>
+  </aside>
+</main>
+</div>
+<script>
+const $=id=>document.getElementById(id), T=$('text');
+const store={get(k){try{return localStorage.getItem(k)}catch{return null}},set(k,v){try{localStorage.setItem(k,v)}catch{}}};
+let errors=[],history=[],selected=null,timer,controller,prev='';
+let dictionary=new Set(JSON.parse(store.get('dic')||'[]'));
+const ignored=new Set(), hidden=new Set();
+const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const word=e=>prev.slice(e.start,e.end);
+const key=e=>e.rule+'|'+word(e);
+const visible=()=>errors.filter(e=>!hidden.has(e.type)&&!ignored.has(key(e))&&!dictionary.has(word(e).toLowerCase()));
+ 
+function render(){
+  const list=visible();
+  let html='',pos=0;
+  for(const e of list){
+    html+=esc(prev.slice(pos,e.start))+`<mark class="${e===selected?'on':''}" style="--c:var(--${e.type})">${esc(word(e))}</mark>`;
+    pos=e.end;
+  }
+  $('marks').innerHTML=html+esc(prev.slice(pos));
+  $('list').innerHTML=list.map(e=>{
+    const i=errors.indexOf(e);
+    return `<div class="card ${e===selected?'on':''}" data-i="${i}" style="--c:var(--${e.type})">
+    <b>${e.type}</b> <s>${esc(word(e))}</s><p>${esc(e.message)}</p>
+    ${e.options.map(o=>`<button data-fix="${esc(o)}">${esc(o.trim()||'Quitar espacio')}</button>`).join('')}
+    <button data-act="ignore">Ignorar</button>${e.type==='Ortografía'?'<button data-act="add">Añadir al diccionario</button>':''}</div>`;
+  }).join('');
+  $('filters').innerHTML=['Ortografía','Gramática','Estilo'].map(t=>`<button data-t="${t}" aria-pressed="${!hidden.has(t)}" style="color:var(--${t})">${t}: ${errors.filter(e=>e.type===t).length}</button>`).join('');
+  $('all').disabled=!list.some(e=>e.type!=='Estilo'&&e.options.length);
+  $('undo').disabled=!history.length;
+  const n=(prev.match(/[\p{L}\p{N}]+/gu)||[]).length;
+  $('stats').textContent=`${n} palabras, ${prev.length} caracteres, ${Math.ceil(n/220)} min de lectura`;
+}
+function score(){
+  const n=(prev.match(/\S+/g)||[]).length;
+  if(!n){$('score').textContent='–';return}
+  const bad=visible().reduce((s,e)=>s+(e.type==='Estilo'?.4:1),0);
+  const v=Math.max(0,Math.round(100-bad/n*250));
+  $('score').textContent=v+'/100';
+  $('status').textContent=visible().length?`${visible().length} sugerencias por revisar.`:'No se han detectado errores.';
+}
+function resize(){T.style.height='auto';T.style.height=T.scrollHeight+'px'}
+ 
+// Conserva las marcas que no toca el cambio y desplaza las posteriores
+function change(){
+  const now=T.value;
+  let a=0;while(a<prev.length&&a<now.length&&prev[a]===now[a])a++;
+  let b=0;while(b<prev.length-a&&b<now.length-a&&prev.at(-1-b)===now.at(-1-b))b++;
+  const end=prev.length-b,d=now.length-prev.length;
+  errors=errors.filter(e=>e.end<a||e.start>end);
+  errors.forEach(e=>{if(e.start>end){e.start+=d;e.end+=d}});
+  prev=now;selected=null;
+  store.set('text',now);resize();render();
+}
+function schedule(){
+  clearTimeout(timer);controller?.abort();
+  $('score').textContent='…';$('status').textContent='Esperando a que termines…';
+  timer=setTimeout(check,1500);
+}
+// La API gratuita limita el tamaño: se envía por trozos
+function chunks(s){
+  const out=[];let i=0;
+  while(i<s.length){
+    let j=Math.min(i+6000,s.length);
+    if(j<s.length){const k=s.lastIndexOf(' ',j);if(k>i)j=k+1}
+    out.push([i,s.slice(i,j)]);i=j;
+  }
+  return out;
+}
+async function check(){
+  clearTimeout(timer);controller?.abort();
+  const text=T.value;
+  if(!text.trim()){errors=[];render();$('score').textContent='–';$('status').textContent='Escribe algo para empezar.';return}
+  controller=new AbortController();
+  const signal=controller.signal;
+  $('status').textContent='Revisando…';
+  try{
+    const found=[];
+    for(const [offset,part] of chunks(text)){
+      const r=await fetch('https://api.languagetool.org/v2/check',{method:'POST',signal,body:new URLSearchParams({text:part,language:$('lang').value})});
+      if(!r.ok)throw new Error(r.status);
+      for(const m of (await r.json()).matches){
+        const start=offset+m.offset,id=m.rule.issueType;
+        if(found.length&&start<found.at(-1).end)continue;
+        found.push({start,end:start+m.length,message:m.message,rule:m.rule.id,
+          type:id==='misspelling'?'Ortografía':['style','locale-violation','register'].includes(id)?'Estilo':'Gramática',
+          options:m.replacements.slice(0,3).map(x=>x.value)});
+      }
+    }
+    if(signal.aborted||text!==T.value)return;
+    errors=found;selected=null;render();score();
+  }catch(e){
+    if(e.name==='AbortError')return;
+    $('score').textContent='–';
+    $('status').textContent=e.message==='429'?'Demasiadas revisiones seguidas. Espera un minuto y pulsa «Revisar ahora».':'No se pudo conectar. Comprueba tu internet y pulsa «Revisar ahora».';
+  }
+}
+function setText(v){
+  history.push(T.value);if(history.length>50)history.shift();
+  T.value=v;change();
+}
+T.oninput=()=>{change();schedule()};
+T.onclick=()=>{
+  const p=T.selectionStart;
+  selected=visible().find(e=>p>=e.start&&p<=e.end)||null;
+  render();document.querySelector('.card.on')?.scrollIntoView({block:'nearest',behavior:'smooth'});
+};
+$('list').onclick=ev=>{
+  const card=ev.target.closest('.card');if(!card)return;
+  const e=errors[card.dataset.i],b=ev.target.closest('button');
+  if(!b){selected=e;render();return}
+  if('fix' in b.dataset){setText(prev.slice(0,e.start)+b.dataset.fix+prev.slice(e.end));score();return}
+  if(b.dataset.act==='ignore')ignored.add(key(e));
+  else{dictionary.add(word(e).toLowerCase());store.set('dic',JSON.stringify([...dictionary]))}
+  render();score();
+};
+$('filters').onclick=e=>{const t=e.target.dataset.t;if(!t)return;hidden.has(t)?hidden.delete(t):hidden.add(t);render();score()};
+$('all').onclick=()=>{
+  let s=prev;
+  visible().filter(e=>e.type!=='Estilo'&&e.options.length).reverse().forEach(e=>s=s.slice(0,e.start)+e.options[0]+s.slice(e.end));
+  setText(s);check();
+};
+$('undo').onclick=()=>{T.value=history.pop();errors=[];change();check()};
+$('check').onclick=check;
+$('lang').onchange=()=>{errors=[];render();check()};
+$('copy').onclick=async()=>{
+  try{await navigator.clipboard.writeText(T.value)}catch{T.select();document.execCommand('copy')}
+  $('status').textContent='Texto copiado.';
+};
+$('save').onclick=()=>{
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([T.value],{type:'text/plain;charset=utf-8'}));
+  a.download='texto-corregido.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),500);
+};
+$('sample').onclick=()=>{$('lang').value='es';setText('Ayer fuimos ha la playa y haiga mucha gente. Nosotros estaba muy cansado,pero lo pasamos vien. Mañana boy a volver a repetir de nuevo.');check()};
+$('clear').onclick=()=>{setText('');check()};
+document.onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter')check()};
+function theme(d){document.documentElement.toggleAttribute('data-dark',d)}
+theme(store.get('theme')?store.get('theme')==='dark':matchMedia('(prefers-color-scheme:dark)').matches);
+$('theme').onclick=()=>{const d=!document.documentElement.hasAttribute('data-dark');theme(d);store.set('theme',d?'dark':'light')};
+addEventListener('resize',resize);
+document.fonts.ready.then(resize);
+T.value=store.get('text')||'';change();if(T.value)check();
+</script>
+</body>
+</html>
+ 
